@@ -155,11 +155,7 @@ void Application::dispatch(const QHttpServerRequest& request, QHttpServerRespond
                 if (grouped && result.status == 200)
                     aggregate(client, id, delay, fail);
                 else
-                    const int upstreamStatus =
-                        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                upstream.finish(exporter, "GET /api/v1/items", 3,
-                                upstreamStatus ? upstreamStatus : result.status);
-                client.send(result);
+                    client.send(result);
             });
     watcher->setFuture(QtConcurrent::run(&workers, [config = config, path, id] {
         try {
