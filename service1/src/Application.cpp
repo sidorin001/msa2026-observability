@@ -18,13 +18,20 @@
 #include <utility>
 
 namespace msa {
-void Application::aggregate(Client client, int id) {
+void Application::aggregate(Client client, int id, const QByteArray& delay,
+                            const QByteArray& fail) {
     QUrl url = config.upstream;
     url.setPath("/api/v1/items");
     url.setQuery("group_id=" + QString::number(id));
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::ManualRedirectPolicy);
+    const Span upstream(client.span.header());
+    request.setRawHeader("traceparent", upstream.header());
+    if (!delay.isEmpty())
+        request.setRawHeader("X-Demo-Delay-Ms", delay);
+    if (!fail.isEmpty())
+        request.setRawHeader("X-Demo-Fail", fail);
     auto* reply = network.get(request);
     reply->setReadBufferSize(1024 * 1024 + 1);
     auto* deadline = new QTimer(reply);
@@ -50,47 +57,69 @@ void Application::aggregate(Client client, int id) {
             reply->abort();
         }
     });
-    connect(reply, &QNetworkReply::finished, this, [reply, client, id, body, timedOut, oversized] {
-        body->append(reply->readAll());
-        auto result = error(502, "bad_gateway", "Service2 unavailable or invalid response");
-        if (*timedOut)
-            result = error(504, "upstream_timeout", "Service2 timeout");
-        else if (!*oversized && body->size() <= 1024 * 1024 &&
-                 reply->error() == QNetworkReply::NoError &&
-                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
-            auto document = QJsonDocument::fromJson(*body);
-            bool valid = document.isArray();
-            int previous = 0;
-            if (valid)
-                for (const auto& value : document.array()) {
-                    const auto item = value.toObject();
-                    double number = item.value("id").toDouble(-1);
-                    if (!item.value("id").isDouble() || number <= previous ||
-                        number > std::numeric_limits<int>::max() ||
-                        number != static_cast<int>(number) || !item.value("group_id").isDouble() ||
-                        item.value("group_id").toDouble() != id || !item.value("name").isString()) {
-                        valid = false;
-                        break;
-                    }
-                    previous = static_cast<int>(number);
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, client, upstream, id, body, timedOut, oversized] {
+                body->append(reply->readAll());
+                auto result = error(502, "bad_gateway", "Service2 unavailable or invalid response");
+                if (*timedOut)
+                    result = error(504, "upstream_timeout", "Service2 timeout");
+                else if (!*oversized && body->size() <= 1024 * 1024 &&
+                         reply->error() == QNetworkReply::NoError &&
+                         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() ==
+                             200) {
+                    auto document = QJsonDocument::fromJson(*body);
+                    bool valid = document.isArray();
+                    int previous = 0;
+                    if (valid)
+                        for (const auto& value : document.array()) {
+                            const auto item = value.toObject();
+                            double number = item.value("id").toDouble(-1);
+                            if (!item.value("id").isDouble() || number <= previous ||
+                                number > std::numeric_limits<int>::max() ||
+                                number != static_cast<int>(number) ||
+                                !item.value("group_id").isDouble() ||
+                                item.value("group_id").toDouble() != id ||
+                                !item.value("name").isString()) {
+                                valid = false;
+                                break;
+                            }
+                            previous = static_cast<int>(number);
+                        }
+                    if (valid)
+                        result = {200, document, reply->rawHeader("X-Service2-Instance")};
                 }
-            if (valid)
-                result = {200, document, reply->rawHeader("X-Service2-Instance")};
-        }
-        client.send(result);
-        reply->deleteLater();
-    });
+                const int upstreamStatus =
+                    reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                upstream.finish(exporter, "GET /api/v1/items", 3,
+                                upstreamStatus ? upstreamStatus : result.status);
+                client.send(result);
+                reply->deleteLater();
+            });
     deadline->start(config.read);
     connectionTimer->start(config.connect);
 }
 
 void Application::dispatch(const QHttpServerRequest& request, QHttpServerResponder&& responder) {
-    Client client{std::make_shared<QHttpServerResponder>(std::move(responder)), nullptr,
-                  request.method() == QHttpServerRequest::Method::Head};
-    client.socket = client.responder->socket();
     const auto path = request.url().path();
+    if (path == "/metrics" && request.method() == QHttpServerRequest::Method::Get) {
+        responder.write(telemetry.metrics(), "text/plain; version=0.0.4");
+        return;
+    }
+    Client client{std::make_shared<QHttpServerResponder>(std::move(responder)),
+                  nullptr,
+                  request.method() == QHttpServerRequest::Method::Head,
+                  &telemetry,
+                  &exporter,
+                  Span(request.value("traceparent")),
+                  {}};
+    client.socket = client.responder->socket();
     static const QRegularExpression resource("^/api/v1/groups/([^/]+)(/items)?$");
     const auto match = resource.match(path);
+    if (path == "/api/v1/groups")
+        client.route = path;
+    else if (match.hasMatch())
+        client.route =
+            match.captured(2).isEmpty() ? "/api/v1/groups/{id}" : "/api/v1/groups/{id}/items";
     bool known =
         match.hasMatch() || path == "/api/v1/groups" || path == "/ready" || path == "/health";
     if (!known) {
@@ -115,15 +144,23 @@ void Application::dispatch(const QHttpServerRequest& request, QHttpServerRespond
         }
     }
     const bool grouped = match.hasMatch() && !match.captured(2).isEmpty();
+    const bool demo = qEnvironmentVariableIntValue("DEMO_ENABLED") == 1;
+    const auto delay = demo ? request.value("X-Demo-Delay-Ms") : QByteArray{};
+    const auto fail = demo ? request.value("X-Demo-Fail") : QByteArray{};
     auto* watcher = new QFutureWatcher<Reply>(this);
-    connect(watcher, &QFutureWatcher<Reply>::finished, this, [this, watcher, client, id, grouped] {
-        Reply result = watcher->result();
-        watcher->deleteLater();
-        if (grouped && result.status == 200)
-            aggregate(client, id);
-        else
-            client.send(result);
-    });
+    connect(watcher, &QFutureWatcher<Reply>::finished, this,
+            [this, watcher, client, id, grouped, delay, fail] {
+                Reply result = watcher->result();
+                watcher->deleteLater();
+                if (grouped && result.status == 200)
+                    aggregate(client, id, delay, fail);
+                else
+                    const int upstreamStatus =
+                        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                upstream.finish(exporter, "GET /api/v1/items", 3,
+                                upstreamStatus ? upstreamStatus : result.status);
+                client.send(result);
+            });
     watcher->setFuture(QtConcurrent::run(&workers, [config = config, path, id] {
         try {
             Database db(config);

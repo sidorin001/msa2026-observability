@@ -8,6 +8,7 @@ add_executable(service1
     src/main.cpp
     src/Application.cpp src/Application.h
     src/Client.cpp src/Client.h
+    src/Telemetry.cpp src/Telemetry.h
     src/Config.cpp src/Config.h
     src/Database.cpp src/Database.h
     src/Reply.cpp src/Reply.h

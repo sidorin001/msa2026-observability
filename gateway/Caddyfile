@@ -3,6 +3,9 @@
 }
 
 :80 {
+    log {
+        format json
+    }
     @groups path /api/v1/groups /api/v1/groups/*
     handle @groups {
         reverse_proxy service1-v1:8080 {
@@ -31,6 +34,9 @@
     redir /pgadmin /pgadmin/ 308
     handle_path /pgadmin/* {
         reverse_proxy pgadmin:80 {
+    log {
+        format json
+    }
             header_up X-Script-Name /pgadmin
         }
     }

@@ -2,6 +2,8 @@
 #include "Reply.h"
 #include <QBuffer>
 #include <QHttpServerResponder>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTcpSocket>
 
 namespace msa {
@@ -29,6 +31,16 @@ void Client::send(const Reply& result) const {
         response.write(std::move(*responder));
     }
     socket->disconnectFromHost();
-    qInfo("Service1 status=%d", result.status);
+    if (!route.isEmpty()) {
+        const double seconds = span.elapsed.nsecsElapsed() / 1e9;
+        telemetry->observe(result.status, seconds);
+        span.finish(*exporter, route, 2, result.status);
+        const QJsonObject event{{"service", "service1"},
+                                {"route", route},
+                                {"status", result.status},
+                                {"duration_ms", seconds * 1000},
+                                {"trace_id", QString::fromLatin1(span.trace)}};
+        qInfo("%s", QJsonDocument(event).toJson(QJsonDocument::Compact).constData());
+    }
 }
 } // namespace msa

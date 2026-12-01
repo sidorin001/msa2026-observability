@@ -1,8 +1,10 @@
-name: msa2026-docker
+name: msa2026-observability
 
 x-api-environment: &api-environment
   DB_PORT: "5432"
   HTTP_PORT: "8080"
+  DEMO_ENABLED: ${DEMO_ENABLED:-0}
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
   DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-2}
   DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-3000}
 
@@ -21,7 +23,7 @@ x-service2-environment: &service2-environment
   DB_PASSWORD: ${DB2_APP_PASSWORD:?Set DB2_APP_PASSWORD in .env}
 
 x-service2: &service2
-  image: msa2026-service2:local
+  image: msa2026-observability-service2:local
   depends_on:
     db2:
       condition: service_healthy
@@ -142,6 +144,55 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    networks: [api]
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    networks: [api]
+
+  loki:
+    image: grafana/loki:3.4.2
+    command: [-config.file=/etc/loki/local-config.yaml]
+    volumes:
+      - ./observability/loki.yml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+    networks: [api]
+
+  alloy:
+    image: grafana/alloy:v1.7.4
+    command: [run, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
+    environment:
+      OBS_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME}
+    volumes:
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy
+      - ${DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    networks: [api]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${JAEGER_PORT:-16686}:16686"
+    networks: [api]
+
 networks:
   api: {}
   admin: {}
@@ -156,3 +207,7 @@ volumes:
   pgadmin-data: {}
   caddy-data: {}
   caddy-config: {}
+  prometheus-data: {}
+  grafana-data: {}
+  loki-data: {}
+  alloy-data: {}

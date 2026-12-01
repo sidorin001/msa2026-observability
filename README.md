@@ -1,6 +1,6 @@
-# msa2026-docker
+# msa2026-observability
 
-Учебный проект с семью контейнерами: Service1 на **C++17 / Qt / CMake**, две реплики Service2 на **Python / FastAPI**, две PostgreSQL, pgAdmin и Caddy. Обе реплики Service2 работают с **одной db2**. Внешний адрес стенда — `http://localhost:8080`.
+Учебный стенд на базе [msa2026-docker](https://github.com/sidorin001/msa2026-docker), коммит `0e1fc73`. Бизнес-часть включает Service1 на **C++17 / Qt / CMake**, две реплики Service2 на **Python / FastAPI**, две PostgreSQL, pgAdmin и Caddy. Обе реплики Service2 работают с **одной db2**. Внешний адрес стенда — `http://localhost:8080`.
 
 ```mermaid
 flowchart LR
@@ -24,8 +24,8 @@ flowchart LR
 Нужны Docker Engine/Desktop с Linux-контейнерами и Compose v2 с поддержкой `--wait` (рекомендуется 2.20+). Сборке нужен интернет. C++/Qt/CMake/Python для приложений устанавливаются внутри образов. Для отдельного `smoke.py` достаточно Python 3.6+, для полного набора тестов используйте Python 3.10+; CI проверяет Python 3.12. На Linux запускайте тесты явно через `python3`: команда `python` на старых Ubuntu может означать Python 2.7.
 
 ```sh
-git clone https://github.com/sidorin001/msa2026-docker.git
-cd msa2026-docker
+git clone https://github.com/sidorin001/msa2026-observability.git
+cd msa2026-observability
 cp .env.example .env
 ```
 
@@ -57,7 +57,66 @@ docker run --rm --network host -v "$PWD:/workspace:ro" -w /workspace python:3.12
 
 `--network host` здесь рассчитан на Docker Engine в Linux. Версия Python внутри Service2 уже задана его образом и не зависит от Python на хосте. Справка Ubuntu: [версии Python по выпускам](https://ubuntu.com/developers/docs/reference/availability/python/), [работа с системным Python](https://documentation.ubuntu.com/ubuntu-for-developers/howto/python-setup/).
 
-Образ `msa2026-service2:local` собирается один раз через `service2-v1-a`, затем используется обеими репликами. Запускайте весь Compose-проект; отдельный запуск B на чистом компьютере требует сначала сборки A. Именованные контейнеры через `container_name` не задаются; другой проект можно запустить с `docker compose -p <name>` и другим внешним портом. pgAdmin может готовиться дольше API — дождитесь формы входа.
+Образ `msa2026-observability-service2:local` собирается один раз через `service2-v1-a`, затем используется обеими репликами. Запускайте весь Compose-проект; отдельный запуск B на чистом компьютере требует сначала сборки A. Именованные контейнеры через `container_name` не задаются; другой проект можно запустить с `docker compose -p <name>` и другим внешним портом. pgAdmin может готовиться дольше API — дождитесь формы входа.
+
+## Наблюдаемость
+
+| Интерфейс | Адрес по умолчанию | Что смотреть |
+| --- | --- | --- |
+| Grafana | http://localhost:3000 | Папка **MSA**, дашборды **HTTP и доступность** и **Логи приложений** |
+| Prometheus | http://localhost:9090/targets | Три цели, включая обе реплики Items |
+| Jaeger | http://localhost:16686 | Трассы сервисов `service1` и `service2` |
+
+Для Grafana используйте логин `admin` и пароль `GRAFANA_ADMIN_PASSWORD` из `.env`. Порты можно изменить через `GRAFANA_PORT`, `PROMETHEUS_PORT` и `JAEGER_PORT`. Если запускаете исходный стенд одновременно, измените также `GATEWAY_PORT`.
+
+Prometheus считывает `/metrics` внутри сети Compose. Метрики API включают число ответов по HTTP-статусам и гистограмму длительности. Метрика `up` показывает, смог ли Prometheus опросить цель. Готовность API проверяется отдельно через `/ready`.
+
+Alloy выбирает контейнеры этого проекта Compose и отправляет их stdout/stderr в Loki. Поле `trace_id` остаётся в сообщении лога. В Grafana Explore выберите Loki, раскройте строку приложения и перейдите по **TraceID** к данным Jaeger. Qt-сервис отправляет спаны в формате OpenTelemetry OTLP/HTTP JSON, Python-сервис использует OpenTelemetry SDK. Заголовок W3C `traceparent` проходит через Caddy. Jaeger хранит трассы в памяти.
+
+Для Alloy нужен доступ к Docker API. При нестандартном пути задайте `DOCKER_SOCKET_PATH`. Даже монтирование сокета с `:ro` даёт доступ к API Docker, поэтому запускайте стенд в доверенной учебной среде. Интерфейсы наблюдаемости публикуются на loopback.
+
+## Демонстрация и сценарий на 90 минут
+
+В `.env.example` установлено `DEMO_ENABLED=1`. При `DEMO_ENABLED=0` сервисы игнорируют демонстрационные заголовки. На Windows используйте `curl.exe`.
+
+```sh
+# Базовый запрос Groups → Items
+curl -i http://localhost:8080/api/v1/groups/2/items
+
+# Задержка в Items, результат 200
+curl -i -H "X-Demo-Delay-Ms: 1200" http://localhost:8080/api/v1/groups/2/items
+
+# Отказ Items, результат 503 при прямом запросе и 502 при агрегации
+curl -i -H "X-Demo-Fail: 1" http://localhost:8080/api/v1/items
+curl -i -H "X-Demo-Fail: 1" http://localhost:8080/api/v1/groups/2/items
+
+# Отказ одной реплики, затем обеих
+docker compose stop service2-v1-b
+curl -i http://localhost:8080/api/v1/groups/2/items
+docker compose stop service2-v1-a
+curl -i http://localhost:8080/api/v1/groups/2/items
+docker compose start service2-v1-a service2-v1-b
+```
+
+Дайте Caddy 5–15 секунд на переоценку состояния реплик. После остановки одной реплики запрос снова обслуживается оставшейся, после остановки обеих ожидается 502. Для временных рядов запустите 10–20 запросов с интервалом 1–2 секунды и дождитесь нескольких сборов метрик.
+
+| Минуты | Ход занятия |
+| --- | --- |
+| 0–10 | Нарисовать путь Groups → Caddy → Items → PostgreSQL. Обсудить, какие вопросы решают метрики, логи и трассы. |
+| 10–25 | Открыть логи в Grafana. Сопоставить строки двух сервисов по `trace_id` и проследить выбор реплики. |
+| 25–45 | Открыть цели Prometheus и графики RPS, доли 5xx и p95. Подать обычный трафик, затем повторить запросы с задержкой. Обсудить интерпретацию p95 при малой выборке. |
+| 45–60 | Найти медленную трассу в Jaeger. Сравнить время серверного спана Groups, исходящего вызова и серверного спана Items. |
+| 60–70 | Вызвать ошибку одной операцией. Найти 502 и 503 в метриках и логах, затем открыть трассу из лога. |
+| 70–80 | Остановить одну реплику и обе реплики. Сравнить `up`, поведение балансировщика и результат клиентского запроса. Восстановить реплики. |
+| 80–90 | Дать студентам определить причину сбоя по трём сигналам и объяснить, чем деградация отличается от недоступности. |
+
+Автоматическая проверка после запуска с `DEMO_ENABLED=1` и с параметрами портов по умолчанию:
+
+```sh
+python3 tests/observability.py
+```
+
+При смене порта или пароля передайте соответствующие переменные окружения процессу Python. Проверка ждёт поступления метрик и логов, проверяет связь спанов двух сервисов и наличие обоих дашбордов.
 
 ## API
 
@@ -179,4 +238,4 @@ docker compose up --build -d --wait --wait-timeout 180
 
 Если порт занят, измените GATEWAY_PORT. Если API не готов — `docker compose ps`, логи БД/реплик и Caddy, проверка первоначальных паролей и доступности QPSQL. Не публикуйте `.env` и полный `docker compose config`. Для Caddy: `docker compose run --rm --no-deps gateway caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`.
 
-Тесты и ограничения их запуска: [tests/README.md](tests/README.md). Результаты: [VALIDATION.md](VALIDATION.md), [GitHub Actions](https://github.com/sidorin001/msa2026-docker/actions). Проверки отказов и тестовые override-файлы предназначены только для отдельного одноразового окружения.
+Тесты и ограничения их запуска: [tests/README.md](tests/README.md). Результаты нового стенда: [GitHub Actions](https://github.com/sidorin001/msa2026-observability/actions). [VALIDATION.md](VALIDATION.md) содержит результаты исходного проекта. Проверки отказов и тестовые override-файлы предназначены только для отдельного одноразового окружения.

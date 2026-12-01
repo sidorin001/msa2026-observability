@@ -35,8 +35,12 @@ jobs:
           docker compose config --quiet
           docker compose build
           docker compose run --rm --no-deps gateway caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-      - name: Start seven containers
+      - name: Start the complete stack
         run: docker compose up -d --wait --wait-timeout 180
+      - name: Verify metrics, logs, traces and dashboards
+        run: |
+          export GRAFANA_ADMIN_PASSWORD="$(sed -n 's/^GRAFANA_ADMIN_PASSWORD=//p' .env)"
+          python tests/observability.py
       - name: API and lifecycle acceptance
         run: python tests/integration.py
       - name: Qt HTTP response acceptance
@@ -53,7 +57,7 @@ jobs:
         if: always()
         run: |
           docker compose ps
-          docker compose logs --no-color --tail 100 service1-v1 service2-v1-a service2-v1-b gateway pgadmin
+          docker compose logs --no-color --tail 100 service1-v1 service2-v1-a service2-v1-b gateway pgadmin prometheus grafana loki alloy jaeger
       - uses: actions/upload-artifact@v4
         if: always()
         with:

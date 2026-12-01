@@ -13,9 +13,11 @@ class Application : public QObject {
     Config config;
     QHttpServer server;
     QNetworkAccessManager network;
+    QNetworkAccessManager exporter;
+    Telemetry telemetry;
     QThreadPool workers;
 
-    void aggregate(Client client, int id);
+    void aggregate(Client client, int id, const QByteArray& delay, const QByteArray& fail);
 
     void dispatch(const QHttpServerRequest& request, QHttpServerResponder&& responder);
 
