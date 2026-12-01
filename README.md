@@ -1,6 +1,6 @@
 # msa2026-observability
 
-Учебный стенд на базе [msa2026-docker](https://github.com/sidorin001/msa2026-docker), коммит `0e1fc73`. Бизнес-часть включает Service1 на **C++17 / Qt / CMake**, две реплики Service2 на **Python / FastAPI**, две PostgreSQL, pgAdmin и Caddy. Обе реплики Service2 работают с **одной db2**. Внешний адрес стенда — `http://localhost:8080`.
+Учебный стенд на базе [msa2026-docker](https://github.com/sidorin001/msa2026-docker), коммит `0e1fc73`. Бизнес-часть включает Service1 на **C++17 / Qt / CMake**, две реплики Service2 на **Python / FastAPI**, две PostgreSQL, pgAdmin и Caddy. Обе реплики Service2 работают с **одной db2**. Внешний адрес стенда — `http://localhost:$DEMO_PORT`.
 
 ```mermaid
 flowchart LR
@@ -24,32 +24,34 @@ flowchart LR
 Нужны Docker Engine/Desktop с Linux-контейнерами и Compose v2 с поддержкой `--wait` (рекомендуется 2.20+). Сборке нужен интернет. C++/Qt/CMake/Python для приложений устанавливаются внутри образов. Для отдельного `smoke.py` достаточно Python 3.6+, для полного набора тестов используйте Python 3.10+; CI проверяет Python 3.12. На Linux запускайте тесты командой `python3`.
 
 ```sh
+export DEMO_PORT=8080
+export GATEWAY_PORT="$DEMO_PORT"
 git clone https://github.com/sidorin001/msa2026-observability.git
 cd msa2026-observability
 cp .env.example .env
 ```
 
-В PowerShell: `Copy-Item .env.example .env`. Замените пять паролей `CHANGE_ME_…` разными значениями. Если используются специальные символы, учитывайте правила Compose dotenv. `.env` не коммитится.
+В PowerShell задайте `$DEMO_PORT = 8080` и `$env:GATEWAY_PORT = "$DEMO_PORT"`. Для копирования используйте `Copy-Item .env.example .env`. Замените пять паролей `CHANGE_ME_…` разными значениями. Если используются специальные символы, учитывайте правила Compose dotenv. `.env` не коммитится.
 
 ```sh
 docker compose config --quiet
 docker compose up --build -d --wait --wait-timeout 180
 docker compose ps
-python3 tests/smoke.py --base-url http://localhost:8080
+python3 tests/smoke.py --base-url "http://localhost:$DEMO_PORT"
 ```
 
 Если на хосте установлен Python 3, запустите smoke-тест командой:
 
 ```sh
-python3 tests/smoke.py --base-url http://localhost:8080
+python3 tests/smoke.py --base-url "http://localhost:$DEMO_PORT"
 ```
 
-В Windows используйте `py -3 tests/smoke.py --base-url http://localhost:8080`.
+В Windows используйте `py -3 tests/smoke.py --base-url "http://localhost:$DEMO_PORT"`.
 
 Для smoke-теста без установки Python на Linux-хост доступен контейнерный вариант (стенд должен быть запущен):
 
 ```sh
-docker run --rm --network host -v "$PWD:/workspace:ro" -w /workspace python:3.12.8-slim-bookworm python3 tests/smoke.py --base-url http://localhost:8080
+docker run --rm --network host -v "$PWD:/workspace:ro" -w /workspace python:3.12.8-slim-bookworm python3 tests/smoke.py --base-url "http://localhost:$DEMO_PORT"
 ```
 
 `--network host` здесь рассчитан на Docker Engine в Linux. Версия Python внутри Service2 уже задана его образом и не зависит от Python на хосте.
@@ -60,11 +62,11 @@ docker run --rm --network host -v "$PWD:/workspace:ro" -w /workspace python:3.12
 
 | Интерфейс | Адрес по умолчанию | Что смотреть |
 | --- | --- | --- |
-| Grafana | http://localhost:8080/grafana/ | Папка **MSA**, дашборды **HTTP и доступность** и **Логи приложений** |
-| Prometheus | http://localhost:8080/prometheus/targets | Три цели, включая обе реплики Items |
-| Jaeger | http://localhost:8080/jaeger/ | Трассы сервисов `service1` и `service2` |
+| Grafana | `http://localhost:$DEMO_PORT/grafana/` | Папка **MSA**, дашборды **HTTP и доступность** и **Логи приложений** |
+| Prometheus | `http://localhost:$DEMO_PORT/prometheus/targets` | Три цели, включая обе реплики Items |
+| Jaeger | `http://localhost:$DEMO_PORT/jaeger/` | Трассы сервисов `service1` и `service2` |
 
-Для Grafana используйте логин `admin` и пароль `GRAFANA_ADMIN_PASSWORD` из `.env`. Все три интерфейса доступны через Caddy. Порт задаётся в `GATEWAY_PORT`. Если открываете Grafana по другому имени хоста или через HTTPS, задайте `GRAFANA_ROOT_URL` полным внешним URL с окончанием `/grafana/`.
+Для Grafana используйте логин `admin` и пароль `GRAFANA_ADMIN_PASSWORD` из `.env`. Все три интерфейса доступны через Caddy. В адресной строке браузера подставьте значение `$DEMO_PORT`. Экспортированная переменная `GATEWAY_PORT` передаёт значение `$DEMO_PORT` в Compose. Если открываете Grafana по другому имени хоста или через HTTPS, задайте `GRAFANA_ROOT_URL` полным внешним URL с окончанием `/grafana/`.
 
 Prometheus считывает `/metrics` внутри сети Compose. Метрики API включают число ответов по HTTP-статусам и гистограмму длительности. Метрика `up` показывает, смог ли Prometheus опросить цель. Готовность API проверяется отдельно через `/ready`.
 
@@ -78,20 +80,20 @@ Alloy выбирает контейнеры этого проекта Compose и
 
 ```sh
 # Базовый запрос Groups → Items
-curl -i http://localhost:8080/api/v1/groups/2/items
+curl -i "http://localhost:$DEMO_PORT/api/v1/groups/2/items"
 
 # Задержка в Items, результат 200
-curl -i -H "X-Demo-Delay-Ms: 1200" http://localhost:8080/api/v1/groups/2/items
+curl -i -H "X-Demo-Delay-Ms: 1200" "http://localhost:$DEMO_PORT/api/v1/groups/2/items"
 
 # Отказ Items, результат 503 при прямом запросе и 502 при агрегации
-curl -i -H "X-Demo-Fail: 1" http://localhost:8080/api/v1/items
-curl -i -H "X-Demo-Fail: 1" http://localhost:8080/api/v1/groups/2/items
+curl -i -H "X-Demo-Fail: 1" "http://localhost:$DEMO_PORT/api/v1/items"
+curl -i -H "X-Demo-Fail: 1" "http://localhost:$DEMO_PORT/api/v1/groups/2/items"
 
 # Отказ одной реплики, затем обеих
 docker compose stop service2-v1-b
-curl -i http://localhost:8080/api/v1/groups/2/items
+curl -i "http://localhost:$DEMO_PORT/api/v1/groups/2/items"
 docker compose stop service2-v1-a
-curl -i http://localhost:8080/api/v1/groups/2/items
+curl -i "http://localhost:$DEMO_PORT/api/v1/groups/2/items"
 docker compose start service2-v1-a service2-v1-b
 ```
 
@@ -105,13 +107,13 @@ docker compose start service2-v1-a service2-v1-b
 6. Остановите одну реплику, затем обе. На каждом шаге сравните `up`, поведение балансировщика и ответ API. Запустите реплики снова и проверьте восстановление запросов.
 7. Сопоставьте метрики, логи и трассы, чтобы определить причину сбоя и отличить замедление от недоступности.
 
-Автоматическая проверка после запуска с `DEMO_ENABLED=1` и с параметрами портов по умолчанию:
+Автоматическая проверка после запуска с `DEMO_ENABLED=1`:
 
 ```sh
 python3 tests/observability.py
 ```
 
-При смене порта или пароля передайте соответствующие переменные окружения процессу Python. Проверка ждёт поступления метрик и логов, проверяет связь спанов двух сервисов и наличие обоих дашбордов.
+Если меняли пароль Grafana, передайте `GRAFANA_ADMIN_PASSWORD` процессу Python. Проверка ждёт поступления метрик и логов, проверяет связь спанов двух сервисов и наличие обоих дашбордов.
 
 ## API
 
@@ -125,12 +127,12 @@ python3 tests/observability.py
 | `GET /api/v1/items?group_id={id}` | Caddy → Service2: фильтр по группе |
 
 ```sh
-curl http://localhost:8080/api/v1/groups
-curl http://localhost:8080/api/v1/groups/2
-curl -i http://localhost:8080/api/v1/groups/2/items
-curl -i http://localhost:8080/api/v1/items
-curl http://localhost:8080/api/v1/items/3
-curl 'http://localhost:8080/api/v1/items?group_id=2'
+curl "http://localhost:$DEMO_PORT/api/v1/groups"
+curl "http://localhost:$DEMO_PORT/api/v1/groups/2"
+curl -i "http://localhost:$DEMO_PORT/api/v1/groups/2/items"
+curl -i "http://localhost:$DEMO_PORT/api/v1/items"
+curl "http://localhost:$DEMO_PORT/api/v1/items/3"
+curl "http://localhost:$DEMO_PORT/api/v1/items?group_id=2"
 ```
 
 В PowerShell используйте `curl.exe`. Заголовок `X-Service2-Instance` показывает обработавшую запрос реплику; Service1 сохраняет его при агрегировании. JSON от этого не меняется: группа `{"id":1,"name":"Group 1"}`, элемент `{"id":1,"group_id":1,"name":"Item 1"}`, списки — массивы, сортировка по ID.
@@ -164,8 +166,8 @@ Passive `fail_duration` и повторы запросов не включены
 
 ```sh
 docker compose stop service2-v1-a
-curl -i http://localhost:8080/api/v1/items
-curl -i http://localhost:8080/api/v1/groups/2/items
+curl -i "http://localhost:$DEMO_PORT/api/v1/items"
+curl -i "http://localhost:$DEMO_PORT/api/v1/groups/2/items"
 docker compose start service2-v1-a
 docker compose logs --tail 50 gateway
 ```
@@ -209,7 +211,7 @@ App-роли имеют CONNECT только к своей БД, USAGE public и
 
 `SERVICE2_BASE_URL=http://gateway:80`; `INSTANCE_ID` задаётся отдельно для A/B в Compose. `HTTP_CONNECT_TIMEOUT_MS=2000`, `HTTP_READ_TIMEOUT_MS=10000`; `DB_CONNECT_TIMEOUT_SECONDS=2`, `DB_STATEMENT_TIMEOUT_MS=3000`. Изменяя тайм-ауты, согласуйте их с Caddy и healthcheck. Для открытия стенда в локальной сети можно осознанно изменить bind; интернет-публикация требует отдельной защиты и TLS.
 
-Откройте `http://localhost:8080/pgadmin/`, войдите с `PGADMIN_DEFAULT_EMAIL` / `PGADMIN_DEFAULT_PASSWORD`. В группе MSA есть DB1 — Groups (`db1`) и DB2 — Items (`db2`): обе реплики используют именно DB2, третьего сервера БД нет. При подключении введите соответствующий DB1/DB2_ADMIN_PASSWORD. `servers.json` не содержит паролей. При нестандартных DB1_NAME/DB2_NAME нужная БД отображается в Databases; maintenance DB остаётся postgres.
+Откройте `http://localhost:$DEMO_PORT/pgadmin/`, войдите с `PGADMIN_DEFAULT_EMAIL` / `PGADMIN_DEFAULT_PASSWORD`. В группе MSA есть DB1 — Groups (`db1`) и DB2 — Items (`db2`): обе реплики используют именно DB2, третьего сервера БД нет. При подключении введите соответствующий DB1/DB2_ADMIN_PASSWORD. `servers.json` не содержит паролей. При нестандартных DB1_NAME/DB2_NAME нужная БД отображается в Databases; maintenance DB остаётся postgres.
 
 Caddy снимает `/pgadmin` перед upstream и передаёт `X-Script-Name: /pgadmin`, сохраняя внешние ссылки/redirects. API-префикс сохраняется. PgAdmin работает в server mode; master password не требуется, enhanced cookie protection отключена для локального прокси. Браузерный CI использует стандартную локаль `en-US`, поскольку POSIX locale runner несовместима с Intl pgAdmin 9.8.
 
@@ -219,8 +221,8 @@ Caddy снимает `/pgadmin` перед upstream и передаёт `X-Scrip
 docker compose logs -f service1-v1 service2-v1-a service2-v1-b gateway
 docker compose build service1-v1 service2-v1-a
 docker compose up -d --wait --wait-timeout 180
-docker compose exec service1-v1 curl -fsS http://localhost:8080/ready
-docker compose exec service2-v1-a curl -fsS http://localhost:8080/ready
+docker compose exec service1-v1 sh -c 'curl -fsS "http://localhost:$HTTP_PORT/ready"'
+docker compose exec service2-v1-a sh -c 'curl -fsS "http://localhost:$HTTP_PORT/ready"'
 docker compose down
 ```
 
@@ -231,6 +233,6 @@ docker compose down --volumes --remove-orphans
 docker compose up --build -d --wait --wait-timeout 180
 ```
 
-Если порт занят, измените GATEWAY_PORT. Если API не готов — `docker compose ps`, логи БД/реплик и Caddy, проверка первоначальных паролей и доступности QPSQL. Не публикуйте `.env` и полный `docker compose config`. Для Caddy: `docker compose run --rm --no-deps gateway caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`.
+Если порт занят, выберите другое значение `DEMO_PORT` и снова экспортируйте `GATEWAY_PORT`. Если API не готов — `docker compose ps`, логи БД/реплик и Caddy, проверка первоначальных паролей и доступности QPSQL. Не публикуйте `.env` и полный `docker compose config`. Для Caddy: `docker compose run --rm --no-deps gateway caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`.
 
 Тесты и ограничения их запуска: [tests/README.md](tests/README.md). Результаты нового стенда: [GitHub Actions](https://github.com/sidorin001/msa2026-observability/actions). [VALIDATION.md](VALIDATION.md) содержит результаты исходного проекта. Проверки отказов и тестовые override-файлы предназначены только для отдельного одноразового окружения.
