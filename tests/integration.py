@@ -41,10 +41,8 @@ def main():
         "prometheus", "grafana", "loki", "alloy", "jaeger",
     }
     published = {name: value["ports"] for name, value in services.items() if value.get("ports")}
-    assert set(published) == {"gateway", "prometheus", "grafana", "jaeger"}
-    assert all(len(ports) == 1 for ports in published.values())
-    assert all(published[name][0]["host_ip"] == "127.0.0.1"
-               for name in ("prometheus", "grafana", "jaeger"))
+    assert set(published) == {"gateway"}
+    assert len(published["gateway"]) == 1
     assert services["service2-v1-a"]["image"] == services["service2-v1-b"]["image"]
     for api, own, other in [("service1-v1", "db1", "db2"), ("service2-v1-a", "db2", "db1"), ("service2-v1-b", "db2", "db1")]:
         assert own + "-net" in services[api]["networks"]

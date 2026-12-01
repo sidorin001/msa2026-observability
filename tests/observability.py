@@ -2,10 +2,11 @@
 import base64
 import json
 import os
+import re
 import time
 import uuid
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin
 from urllib.request import Request, urlopen
 
 def get(url, headers=None, status=200):
@@ -45,9 +46,9 @@ payload = get(path, {
 }, status=502)
 assert json.loads(payload)["error"]["code"] == "bad_gateway"
 
-prometheus = "http://127.0.0.1:" + os.getenv("PROMETHEUS_PORT", "9090")
-jaeger = "http://127.0.0.1:" + os.getenv("JAEGER_PORT", "16686")
-grafana = "http://127.0.0.1:" + os.getenv("GRAFANA_PORT", "3000")
+prometheus = base + "/prometheus"
+jaeger = base + "/jaeger"
+grafana = base + "/grafana"
 password = os.getenv("GRAFANA_ADMIN_PASSWORD", "admin")
 auth = {"Authorization": "Basic " + base64.b64encode(f"admin:{password}".encode()).decode()}
 
@@ -87,3 +88,24 @@ for check in (metrics_ready, logs_ready, traces_ready):
 for uid in ("msa-metrics", "msa-logs"):
     assert json.loads(get(grafana + "/api/dashboards/uid/" + uid, auth))["dashboard"]["uid"] == uid
 print("Grafana dashboards: OK")
+
+proxy = grafana + "/api/datasources/proxy/uid/"
+query = urlencode({"query": "up"})
+assert json.loads(get(proxy + "prometheus/api/v1/query?" + query, auth))["data"]["result"]
+assert json.loads(get(proxy + "jaeger/api/traces/" + trace_id, auth))["data"]
+print("Grafana data sources through their subpaths: OK")
+
+
+def browser_pages_ready():
+    for url in (grafana + "/login", prometheus + "/targets", jaeger + "/"):
+        page = get(url).decode()
+        match = re.search(r'<script\b[^>]*\bsrc="([^"]+\.js(?:\?[^"]*)?)"', page, re.I)
+        assert match, f"No frontend script in {url}"
+        script = urljoin(url, match[1])
+        assert script.startswith(url.rsplit("/", 1)[0] + "/"), script
+        assert b"<html" not in get(script)[:100].lower(), script
+    return True
+
+
+eventually(browser_pages_ready)
+print("Grafana, Prometheus and Jaeger pages and scripts through Caddy: OK")

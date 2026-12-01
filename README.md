@@ -60,17 +60,17 @@ docker run --rm --network host -v "$PWD:/workspace:ro" -w /workspace python:3.12
 
 | Интерфейс | Адрес по умолчанию | Что смотреть |
 | --- | --- | --- |
-| Grafana | http://localhost:3000 | Папка **MSA**, дашборды **HTTP и доступность** и **Логи приложений** |
-| Prometheus | http://localhost:9090/targets | Три цели, включая обе реплики Items |
-| Jaeger | http://localhost:16686 | Трассы сервисов `service1` и `service2` |
+| Grafana | http://localhost:8080/grafana/ | Папка **MSA**, дашборды **HTTP и доступность** и **Логи приложений** |
+| Prometheus | http://localhost:8080/prometheus/targets | Три цели, включая обе реплики Items |
+| Jaeger | http://localhost:8080/jaeger/ | Трассы сервисов `service1` и `service2` |
 
-Для Grafana используйте логин `admin` и пароль `GRAFANA_ADMIN_PASSWORD` из `.env`. Порты можно изменить через `GRAFANA_PORT`, `PROMETHEUS_PORT` и `JAEGER_PORT`. Если запускаете исходный стенд одновременно, измените также `GATEWAY_PORT`.
+Для Grafana используйте логин `admin` и пароль `GRAFANA_ADMIN_PASSWORD` из `.env`. Все три интерфейса доступны через Caddy. Порт задаётся в `GATEWAY_PORT`. Если открываете Grafana по другому имени хоста или через HTTPS, задайте `GRAFANA_ROOT_URL` полным внешним URL с окончанием `/grafana/`.
 
 Prometheus считывает `/metrics` внутри сети Compose. Метрики API включают число ответов по HTTP-статусам и гистограмму длительности. Метрика `up` показывает, смог ли Prometheus опросить цель. Готовность API проверяется отдельно через `/ready`.
 
 Alloy выбирает контейнеры этого проекта Compose и отправляет их stdout/stderr в Loki. Поле `trace_id` остаётся в сообщении лога. В Grafana Explore выберите Loki, раскройте строку приложения и перейдите по **TraceID** к данным Jaeger. Qt-сервис отправляет спаны в формате OpenTelemetry OTLP/HTTP JSON, Python-сервис использует OpenTelemetry SDK. Заголовок W3C `traceparent` проходит через Caddy. Jaeger хранит трассы в памяти.
 
-Для Alloy нужен доступ к Docker API. При нестандартном пути задайте `DOCKER_SOCKET_PATH`. Даже монтирование сокета с `:ro` даёт доступ к API Docker, поэтому запускайте стенд в доверенной учебной среде. Интерфейсы наблюдаемости публикуются на loopback.
+Для Alloy нужен доступ к Docker API. При нестандартном пути задайте `DOCKER_SOCKET_PATH`. Даже монтирование сокета с `:ro` даёт доступ к API Docker, поэтому запускайте стенд в доверенной учебной среде. Caddy по умолчанию слушает только `127.0.0.1`. При смене `GATEWAY_BIND` Prometheus и Jaeger доступны по адресу шлюза без входа.
 
 ## Демонстрация
 
@@ -199,7 +199,7 @@ db1: `groups(id INTEGER PRIMARY KEY, name TEXT NOT NULL)`. Общая db2: `item
 
 App-роли имеют CONNECT только к своей БД, USAGE public и SELECT таблиц; не имеют SUPERUSER, TEMP, DDL, INSERT/UPDATE/DELETE и CONNECT к postgres/template1. PgAdmin подключается отдельным административным пользователем postgres. Пароли в init-скриптах передаются через `psql \getenv` с SQL-экранированием.
 
-Сети: `api` — Caddy, Service1 и обе реплики Service2; `admin` — Caddy/pgAdmin; `db1-net` (internal) — db1/Service1/pgAdmin; `db2-net` (internal) — db2/обе реплики Service2/pgAdmin. Gateway не имеет сети БД. На хост публикуется только gateway; прямых портов БД/реплик/pgAdmin нет.
+Сети: `api` — Caddy, Service1, обе реплики Service2 и сервисы наблюдаемости; `admin` — Caddy/pgAdmin; `db1-net` (internal) — db1/Service1/pgAdmin; `db2-net` (internal) — db2/обе реплики Service2/pgAdmin. Gateway не имеет сети БД. На хост публикуется только gateway; прямых портов БД/реплик/pgAdmin нет.
 
 Именованные volumes сохраняют db1, db2, pgAdmin и данные Caddy. SQL-init исполняется только на пустой БД: запуск второй реплики не выполняет seed заново. Изменение паролей в `.env` не меняет уже созданные роли/pgAdmin — измените их средствами БД/приложения или пересоздайте одноразовый стенд.
 
