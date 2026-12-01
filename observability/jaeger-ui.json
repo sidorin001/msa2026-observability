@@ -1,0 +1,33 @@
+{
+  "menu": [
+    {
+      "label": "MSA",
+      "items": [
+        {
+          "label": "Агрегация Groups → Items",
+          "url": "/jaeger/search?service=service1&operation=%2Fapi%2Fv1%2Fgroups%2F%7Bid%7D%2Fitems&lookback=1h&limit=20"
+        },
+        {
+          "label": "Медленные запросы Groups",
+          "url": "/jaeger/search?service=service1&operation=%2Fapi%2Fv1%2Fgroups%2F%7Bid%7D%2Fitems&lookback=1h&limit=20&minDuration=500ms"
+        },
+        {
+          "label": "Ошибки Groups",
+          "url": "/jaeger/search?service=service1&operation=%2Fapi%2Fv1%2Fgroups%2F%7Bid%7D%2Fitems&lookback=1h&limit=20&tags=%7B%22error%22%3A%22true%22%7D"
+        },
+        {
+          "label": "Запросы Items",
+          "url": "/jaeger/search?service=service2&operation=%2Fapi%2Fv1%2Fitems&lookback=1h&limit=20"
+        },
+        {
+          "label": "Графики HTTP в Grafana",
+          "url": "/grafana/d/msa-metrics"
+        },
+        {
+          "label": "Логи в Grafana",
+          "url": "/grafana/d/msa-logs"
+        }
+      ]
+    }
+  ]
+}

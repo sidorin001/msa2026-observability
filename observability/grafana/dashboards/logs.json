@@ -2,12 +2,24 @@
   "title": "Логи приложений",
   "uid": "msa-logs",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5s",
   "time": {
     "from": "now-15m",
     "to": "now"
   },
+  "links": [
+    {
+      "title": "Графики HTTP",
+      "type": "link",
+      "url": "/grafana/d/msa-metrics"
+    },
+    {
+      "title": "Поиск трасс в Jaeger",
+      "type": "link",
+      "url": "/jaeger/"
+    }
+  ],
   "panels": [
     {
       "id": 1,
@@ -70,6 +82,33 @@
         "overrides": []
       },
       "options": {}
+    },
+    {
+      "id": 3,
+      "title": "Ответы 5xx на шлюзе Caddy",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service=\"gateway\"} | json | status >= 500 | __error__=\"\"",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "enableLogDetails": true
+      }
     }
   ]
 }

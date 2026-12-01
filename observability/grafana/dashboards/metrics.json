@@ -2,12 +2,34 @@
   "title": "HTTP и доступность",
   "uid": "msa-metrics",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5s",
   "time": {
     "from": "now-15m",
     "to": "now"
   },
+  "links": [
+    {
+      "title": "Правила Prometheus",
+      "type": "link",
+      "url": "/prometheus/rules"
+    },
+    {
+      "title": "Оповещения Prometheus",
+      "type": "link",
+      "url": "/prometheus/alerts"
+    },
+    {
+      "title": "Поиск трасс в Jaeger",
+      "type": "link",
+      "url": "/jaeger/"
+    },
+    {
+      "title": "Логи приложений",
+      "type": "link",
+      "url": "/grafana/d/msa-logs"
+    }
+  ],
   "panels": [
     {
       "id": 1,
@@ -26,8 +48,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (job) (rate(msa_http_requests_total[1m]))",
-          "legendFormat": "{{job}} {{instance}}"
+          "expr": "msa:http_requests:rate1m",
+          "legendFormat": "{{job}}"
         }
       ],
       "fieldConfig": {
@@ -55,8 +77,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (job) (rate(msa_http_requests_total{status=~\"5..\"}[1m])) / sum by (job) (rate(msa_http_requests_total[1m])) or 0 * sum by (job) (rate(msa_http_requests_total[1m]))",
-          "legendFormat": "{{job}} {{instance}}"
+          "expr": "msa:http_errors:ratio1m",
+          "legendFormat": "{{job}}"
         }
       ],
       "fieldConfig": {
@@ -84,8 +106,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (job, le) (rate(msa_http_request_duration_seconds_bucket[1m])))",
-          "legendFormat": "{{job}} {{instance}}"
+          "expr": "msa:http_duration_seconds:p95_1m",
+          "legendFormat": "{{job}}"
         }
       ],
       "fieldConfig": {
@@ -113,13 +135,74 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "up",
+          "expr": "up{job=~\"service1|service2\"}",
           "legendFormat": "{{job}} {{instance}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 5,
+      "title": "Запросы по репликам и статусам",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, status) (rate(msa_http_requests_total[1m]))",
+          "legendFormat": "{{instance}} · {{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 6,
+      "title": "Состояния правил оповещения",
+      "type": "timeseries",
+      "description": "1 означает, что правило ожидает срабатывания (pending) или сработало (firing).",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ALERTS{alertname=~\"MSA.+\"}",
+          "legendFormat": "{{alertname}} · {{alertstate}} · {{job}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1
         },
         "overrides": []
       },

@@ -34,11 +34,15 @@ def eventually(check):
         time.sleep(2)
 
 
+slow_trace_id = uuid.uuid4().hex
 trace_id = uuid.uuid4().hex
 base = os.getenv("BASE_URL", f"http://127.0.0.1:{os.getenv('GATEWAY_PORT', '8080')}").rstrip("/")
 path = base + "/api/v1/groups/2/items"
 started = time.monotonic()
-get(path, {"X-Demo-Delay-Ms": "600"})
+get(path, {
+    "X-Demo-Delay-Ms": "600",
+    "traceparent": f"00-{slow_trace_id}-0123456789abcdef-01",
+})
 assert time.monotonic() - started >= .55, "Demo delay was not applied"
 payload = get(path, {
     "X-Demo-Fail": "1",
@@ -109,3 +113,43 @@ def browser_pages_ready():
 
 eventually(browser_pages_ready)
 print("Grafana, Prometheus and Jaeger pages and scripts through Caddy: OK")
+
+rules = json.loads(get(prometheus + "/api/v1/rules"))["data"]["groups"]
+rule_names = {rule["name"] for group in rules for rule in group["rules"]}
+assert rule_names == {
+    "msa:http_requests:rate1m", "msa:http_requests:increase1m",
+    "msa:http_errors:ratio1m", "msa:http_duration_seconds:p95_1m",
+    "MSAScrapeTargetDown", "MSAHighErrorRate", "MSAHighLatency",
+}
+
+
+def recording_rule_ready():
+    query = urlencode({"query": "msa:http_requests:rate1m"})
+    response = json.loads(get(prometheus + "/api/v1/query?" + query))
+    return {entry["metric"]["job"] for entry in response["data"]["result"]} == {"service1", "service2"}
+
+
+def saved_trace_searches_ready():
+    end = int(time.time() * 1_000_000)
+    query = {
+        "service": "service1",
+        "operation": "/api/v1/groups/{id}/items",
+        "start": end - 3_600_000_000,
+        "end": end,
+        "limit": 20,
+    }
+    for filters, expected in (
+        ({"minDuration": "500ms"}, slow_trace_id),
+        ({"tags": json.dumps({"error": "true"})}, trace_id),
+    ):
+        response = json.loads(get(jaeger + "/api/traces?" + urlencode(query | filters)))
+        if expected not in {trace["traceID"] for trace in response.get("data") or []}:
+            return False
+    return True
+
+
+eventually(recording_rule_ready)
+eventually(saved_trace_searches_ready)
+page = get(jaeger + "/").decode()
+assert "minDuration=500ms" in page and "/grafana/d/msa-metrics" in page
+print("Prometheus recordings and alerts, Jaeger menu and trace searches: OK")

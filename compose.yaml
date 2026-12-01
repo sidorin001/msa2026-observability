@@ -154,6 +154,7 @@ services:
       - --web.external-url=/prometheus/
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus-rules.yml:/etc/prometheus/msa-rules.yml:ro
       - prometheus-data:/prometheus
     networks: [api]
 
@@ -194,6 +195,9 @@ services:
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
       QUERY_BASE_PATH: /jaeger
+      QUERY_UI_CONFIG: /etc/jaeger/msa-ui.json
+    volumes:
+      - ./observability/jaeger-ui.json:/etc/jaeger/msa-ui.json:ro
     networks: [api]
 
 networks:

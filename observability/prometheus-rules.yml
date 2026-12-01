@@ -1,0 +1,43 @@
+groups:
+  - name: msa-http
+    rules:
+      - record: msa:http_requests:rate1m
+        expr: sum by (job) (rate(msa_http_requests_total[1m]))
+      - record: msa:http_requests:increase1m
+        expr: sum by (job) (increase(msa_http_requests_total[1m]))
+      - record: msa:http_errors:ratio1m
+        expr: |
+          (
+            sum by (job) (rate(msa_http_requests_total{status=~"5.."}[1m]))
+            or 0 * msa:http_requests:rate1m
+          ) / (msa:http_requests:rate1m > 0)
+      - record: msa:http_duration_seconds:p95_1m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (job, le) (rate(msa_http_request_duration_seconds_bucket[1m]))
+          ) and on (job) (msa:http_requests:rate1m > 0)
+
+  - name: msa-alerts
+    rules:
+      - alert: MSAScrapeTargetDown
+        expr: up{job=~"service1|service2"} == 0
+        for: 20s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Не отвечает цель {{ $labels.instance }}"
+      - alert: MSAHighErrorRate
+        expr: (msa:http_errors:ratio1m > 0.2) and (msa:http_requests:increase1m >= 3)
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} возвращает более 20% ответов 5xx"
+      - alert: MSAHighLatency
+        expr: (msa:http_duration_seconds:p95_1m > 0.5) and (msa:http_requests:increase1m >= 3)
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 {{ $labels.job }} выше 500 мс"
