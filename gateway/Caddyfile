@@ -34,9 +34,6 @@
     redir /pgadmin /pgadmin/ 308
     handle_path /pgadmin/* {
         reverse_proxy pgadmin:80 {
-    log {
-        format json
-    }
             header_up X-Script-Name /pgadmin
         }
     }
